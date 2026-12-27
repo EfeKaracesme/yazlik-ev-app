@@ -418,15 +418,17 @@ jobs:
           foto() { adb exec-out screencap -p > $1.png; convert $1.png -resize 300x -quality 60 $1.jpg; echo "FOTO $1 $(base64 -w0 $1.jpg)"; }
           adb install -r Yazlik-Piksel-Ev.apk
           adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+          adb shell settings put secure immersive_mode_confirmations confirmed
           adb logcat -c
           adb shell am start -W -n $P/com.yazlik.ev.MainActivity
           sleep 15; foto acilis
           echo "SONUC alarm: $(adb shell dumpsys alarm | grep -c 'com.yazlik.ev.MEKTUP')"
           adb shell dumpsys alarm | grep -B2 -A6 'com.yazlik.ev.MEKTUP' | head -14
           W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); X=${W%x*}; Y=${W#*x}
-          adb shell input tap $((X/2)) $((Y*73/100)); sleep 5; foto oyun
+          adb shell input tap $((X/2)) $((Y*87/100)); sleep 7; foto oyun
+          adb shell input tap $((X*30/100)) $((Y*52/100)); sleep 3; foto yerlestir
           adb shell input keyevent 4; sleep 3; foto geri
-          adb shell input keyevent 4; sleep 2
+          adb shell input keyevent 4; sleep 3; foto ana
           echo "SONUC geri tusu sonrasi one cikan: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity')"
           for i in $(seq 1 26); do sleep 10; if adb shell dumpsys notification --noredact | grep -q "Kasabana bir mektup geldi"; then echo "SONUC bildirim geldi ($((i*10)) sn bekledik)"; break; fi; done
           adb shell dumpsys notification --noredact | grep -E "Kasabana|Açmak" | head -4
@@ -434,6 +436,8 @@ jobs:
           adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml > u.xml
           K=$(python3 -c "import re;s=open('u.xml',encoding='utf-8').read();m=re.search(r'text=\"Kasabana[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',s);print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else print('')")
           echo "SONUC bildirimin yeri: $K"; [ -n "$K" ] && adb shell input tap $K; sleep 8; foto mektup
+          adb shell input tap $((X/2)) $((Y*41/100)); sleep 5; foto zarf
+          adb shell input tap $((X/2)) $((Y/2)); sleep 9; foto acik
           echo "SONUC bildirime dokununca: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity')"
           echo "SONUC cokme: $(adb logcat -d | grep -cE 'FATAL EXCEPTION|ANR in com.yazlik')"
           echo "SONUC sayfa hatasi: $(adb logcat -d | grep -E 'chromium|Console' | grep -ciE 'Uncaught|SyntaxError|TypeError|ReferenceError')"
