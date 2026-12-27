@@ -55,8 +55,8 @@ jobs:
                   applicationId 'com.yazlik.ev'
                   minSdk 24
                   targetSdk 34
-                  versionCode ${{ github.run_number }}
-                  versionName '1.${{ github.run_number }}'
+                  versionCode((System.getenv('SURUM') ?: '${{ github.run_number }}') as int)
+                  versionName '1.' + (System.getenv('SURUM') ?: '${{ github.run_number }}')
                   if (deneme) applicationIdSuffix '.deneme'
                   manifestPlaceholders = [appLabel: deneme ? 'Yazlık Deneme' : 'Yazlık']
                   buildConfigField 'boolean', 'DENEME', deneme.toString()
@@ -91,6 +91,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
               <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
               <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
@@ -112,6 +113,8 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+                  <receiver android:name=".Guncelle" android:exported="false" />
+                  <service android:name=".GuncelleIsi" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
                   <receiver android:name=".Mektup" android:exported="false">
                       <intent-filter>
                           <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -130,6 +133,199 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
               <path android:fillColor="#FFFFFFFF" android:pathData="M2,5h20v2.2l-10,6.3l-10,-6.3zM2,9.5l10,6.3l10,-6.3v9.5h-20z" />
           </vector>
+          EOF
+
+          cat > $A/res/drawable/ic_ev.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFFFF" android:pathData="M12,3l10,9h-3v8h-5v-6h-4v6h-5v-8h-3z" />
+          </vector>
+          EOF
+
+          cat > $A/java/com/yazlik/ev/GuncelleIsi.java <<'EOF'
+          package com.yazlik.ev;
+
+          import android.app.job.JobParameters;
+          import android.app.job.JobService;
+
+          /** Oyun kapalıyken arada bir yeni sürüm var mı diye bakar. */
+          public class GuncelleIsi extends JobService {
+              @Override
+              public boolean onStartJob(JobParameters p) {
+                  new Thread(() -> {
+                      if (Guncelle.denetle(this)) Guncelle.bildir(this);
+                      jobFinished(p, false);
+                  }).start();
+                  return true;
+              }
+
+              @Override
+              public boolean onStopJob(JobParameters p) { return false; }
+          }
+          EOF
+
+          cat > $A/java/com/yazlik/ev/Guncelle.java <<'EOF'
+          package com.yazlik.ev;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.job.JobInfo;
+          import android.app.job.JobScheduler;
+          import android.content.BroadcastReceiver;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageInstaller;
+          import android.os.Build;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          /** Yeni sürümü GitHub'daki yayın sayfasından öğrenir, indirir ve Android'in kurulum ekranına verir. */
+          public class Guncelle extends BroadcastReceiver {
+              static final String API = "https://api.github.com/repos/EfeKaracesme/yazlik-ev-app/releases/latest";
+              static final String KAYNAK = "https://github.com/EfeKaracesme/yazlik-ev-app/releases/download/";
+              static final String KURULUM = "com.yazlik.ev.KURULUM";
+              static volatile String surum = "", adres = "";
+              static volatile boolean suruyor;
+
+              static HttpURLConnection ac(String url) throws Exception {
+                  HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+                  h.setConnectTimeout(15000);
+                  h.setReadTimeout(30000);
+                  h.setRequestProperty("User-Agent", "Yazlik");
+                  return h;
+              }
+
+              /** Ağdan bakar; bu sürümden yenisi varsa true. Ana iş parçacığında çağrılmaz. */
+              static boolean denetle(Context c) {
+                  if (BuildConfig.DENEME) return false;
+                  HttpURLConnection h = null;
+                  try {
+                      h = ac(API);
+                      if (h.getResponseCode() != 200) return false;
+                      ByteArrayOutputStream b = new ByteArrayOutputStream();
+                      try (InputStream i = h.getInputStream()) {
+                          byte[] t = new byte[8192];
+                          int n;
+                          while ((n = i.read(t)) > 0) b.write(t, 0, n);
+                      }
+                      JSONObject j = new JSONObject(b.toString("UTF-8"));
+                      String etiket = j.getString("tag_name");
+                      int no = Integer.parseInt(etiket.substring(etiket.lastIndexOf('.') + 1));
+                      if (no <= BuildConfig.VERSION_CODE) return false;
+                      JSONArray d = j.getJSONArray("assets");
+                      for (int k = 0; k < d.length(); k++) {
+                          String u = d.getJSONObject(k).getString("browser_download_url");
+                          if (u.startsWith(KAYNAK) && u.endsWith(".apk")) {
+                              adres = u;
+                              surum = etiket.replace("v", "");
+                              return true;
+                          }
+                      }
+                  } catch (Exception e) {
+                      return false;
+                  } finally {
+                      if (h != null) h.disconnect();
+                  }
+                  return false;
+              }
+
+              static void planla(Context c) {
+                  if (BuildConfig.DENEME) return;
+                  JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                  if (js == null) return;
+                  for (JobInfo i : js.getAllPendingJobs()) if (i.getId() == 7) return;
+                  js.schedule(new JobInfo.Builder(7, new ComponentName(c, GuncelleIsi.class))
+                      .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                      .setPeriodic(6 * 60 * 60 * 1000L).setPersisted(true).build());
+              }
+
+              /** Her sürüm için yalnızca bir kez haber verir. */
+              static void bildir(Context c) {
+                  SharedPreferences k = c.getSharedPreferences("guncelle", Context.MODE_PRIVATE);
+                  if (surum.equals(k.getString("bildirilen", ""))) return;
+                  haber(c, 3, "Yazlık'ın yeni sürümü hazır", "Kurmak için dokun");
+                  k.edit().putString("bildirilen", surum).apply();
+              }
+
+              static void haber(Context c, int no, String baslik, String metin) {
+                  NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (nm == null) return;
+                  Intent ac = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                  PendingIntent p = PendingIntent.getActivity(c, no, ac, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                  Notification.Builder b;
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(new NotificationChannel("guncelleme", "Güncellemeler", NotificationManager.IMPORTANCE_DEFAULT));
+                      b = new Notification.Builder(c, "guncelleme");
+                  } else b = new Notification.Builder(c);
+                  nm.notify(no, b.setSmallIcon(R.drawable.ic_ev).setColor(0xFFC2492F).setContentTitle(baslik).setContentText(metin).setContentIntent(p).setAutoCancel(true).build());
+              }
+
+              /** APK'yı doğrudan kurulum oturumuna indirir. Android imzayı kendisi denetler: imza farklıysa kurmaz. */
+              static void indirKur(Context c) {
+                  if (suruyor || adres.isEmpty()) return;
+                  suruyor = true;
+                  Context u = c.getApplicationContext();
+                  new Thread(() -> {
+                      PackageInstaller pi = u.getPackageManager().getPackageInstaller();
+                      int no = -1;
+                      HttpURLConnection h = null;
+                      try {
+                          for (PackageInstaller.SessionInfo eski : pi.getMySessions()) {
+                              try { pi.abandonSession(eski.getSessionId()); } catch (Exception e) { }
+                          }
+                          h = ac(adres);
+                          if (h.getResponseCode() != 200) throw new Exception("http");
+                          long boy = h.getContentLength(), okunan = 0;
+                          PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                          sp.setAppPackageName(u.getPackageName());
+                          no = pi.createSession(sp);
+                          try (PackageInstaller.Session s = pi.openSession(no)) {
+                              try (InputStream i = h.getInputStream(); OutputStream o = s.openWrite("yazlik.apk", 0, boy > 0 ? boy : -1)) {
+                                  byte[] t = new byte[32768];
+                                  int n, son = -1;
+                                  while ((n = i.read(t)) > 0) {
+                                      o.write(t, 0, n);
+                                      okunan += n;
+                                      int y = boy > 0 ? (int) (okunan * 100 / boy) : 50;
+                                      if (y != son) { son = y; MainActivity.durum("indir", y); }
+                                  }
+                                  s.fsync(o);
+                              }
+                              if (boy > 0 && okunan != boy) throw new Exception("eksik");
+                              int f = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                              PendingIntent p = PendingIntent.getBroadcast(u, no, new Intent(u, Guncelle.class).setAction(KURULUM), f);
+                              s.commit(p.getIntentSender());
+                          }
+                          MainActivity.durum("kur", 100);
+                      } catch (Exception e) {
+                          if (no >= 0) try { pi.abandonSession(no); } catch (Exception x) { }
+                          MainActivity.durum("hata", 0);
+                      } finally {
+                          if (h != null) h.disconnect();
+                          suruyor = false;
+                      }
+                  }).start();
+              }
+
+              @Override
+              @SuppressWarnings("deprecation")
+              public void onReceive(Context c, Intent i) {
+                  if (!KURULUM.equals(i.getAction())) return;
+                  int d = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+                  if (d == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                      Intent sor = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                      if (sor != null) c.startActivity(sor.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                  } else if (d != PackageInstaller.STATUS_SUCCESS && d != PackageInstaller.STATUS_FAILURE_ABORTED) MainActivity.durum("hata", 0);
+              }
+          }
           EOF
 
           cat > $A/java/com/yazlik/ev/Mektup.java <<'EOF'
@@ -197,6 +393,13 @@ jobs:
 
               @Override
               public void onReceive(Context c, Intent niyet) {
+                  if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(niyet.getAction())) {
+                      Guncelle.planla(c);
+                      if (c.getSharedPreferences("guncelle", Context.MODE_PRIVATE).getBoolean("kuruluyor", false)) {
+                          c.getSharedPreferences("guncelle", Context.MODE_PRIVATE).edit().putBoolean("kuruluyor", false).apply();
+                          Guncelle.haber(c, 4, "Yazlık güncellendi", "Kasabana dönmek için dokun");
+                      }
+                  }
                   long simdi = System.currentTimeMillis(), z = zaman(c);
                   if (simdi < z) { kur(c); return; }
                   boolean gec = simdi - z > 7L * 24 * 60 * 60 * 1000;
@@ -252,6 +455,32 @@ jobs:
 
           public class MainActivity extends Activity {
               private WebView web;
+              private static MainActivity acik;
+              private boolean izinBekliyor;
+
+              static void js(String kod) {
+                  MainActivity a = acik;
+                  if (a != null) a.runOnUiThread(() -> a.web.evaluateJavascript(kod, null));
+              }
+
+              static void durum(String d, int yuzde) {
+                  js("window.guncelDurum&&guncelDurum('" + d + "'," + yuzde + ")");
+              }
+
+              /* yükleme izni yoksa önce o ekranı açar; dönünce kaldığı yerden sürer */
+              private void guncelle() {
+                  if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                      izinBekliyor = true;
+                      durum("izin", 0);
+                      startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                      return;
+                  }
+                  getSharedPreferences("guncelle", MODE_PRIVATE).edit().putBoolean("kuruluyor", true).apply();
+                  Guncelle.indirKur(this);
+              }
+
+              @Override
+              protected void onDestroy() { if (acik == this) acik = null; super.onDestroy(); }
 
               @Override
               protected void onCreate(Bundle state) {
@@ -266,7 +495,10 @@ jobs:
                   web.addJavascriptInterface(new Bridge(), "Android");
                   setContentView(web);
                   hideBars();
+                  acik = this;
                   Mektup.kur(this);
+                  Guncelle.planla(this);
+                  new Thread(() -> { if (Guncelle.denetle(getApplicationContext())) js("window.yeniSurum&&yeniSurum('" + Guncelle.surum + "')"); }).start();
                   if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                       requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
                   if (state == null) web.loadUrl("file:///android_asset/index.html");
@@ -306,9 +538,17 @@ jobs:
               protected void onPause() { super.onPause(); web.onPause(); }
 
               @Override
-              protected void onResume() { super.onResume(); web.onResume(); }
+              protected void onResume() {
+                  super.onResume();
+                  web.onResume();
+                  if (izinBekliyor && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) { izinBekliyor = false; guncelle(); }
+              }
 
               public class Bridge {
+                @JavascriptInterface
+                public String yeniSurum() { return Guncelle.surum; }
+                @JavascriptInterface
+                public void guncelle() { runOnUiThread(MainActivity.this::guncelle); }
                 @JavascriptInterface
                 public String letterAt() {
                   return String.valueOf(Mektup.zaman(MainActivity.this));
@@ -375,6 +615,24 @@ jobs:
       - name: APK dosyasını adlandır
         run: cp android/app/build/outputs/apk/release/app-release.apk Yazlik-Piksel-Ev.apk
 
+      - name: Sınama APK'ları
+        if: github.ref == 'refs/heads/deneme'
+        working-directory: android
+        env:
+          KS_PASS: ${{ secrets.KS_PASS }}
+        run: |
+          O=app/build/outputs/apk/release/app-release.apk
+          DENEME=0 gradle assembleRelease --no-daemon -q && cp $O ../asil.apk
+          DENEME=0 SURUM=5 gradle assembleRelease --no-daemon -q && cp $O ../eski.apk
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/deneme'
+        with:
+          name: sinama-apk
+          path: |
+            asil.apk
+            eski.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: Yazlik-Piksel-Ev-apk
@@ -389,7 +647,7 @@ jobs:
           body: Telefona indirip kurmak için aşağıdaki Yazlik-Piksel-Ev.apk dosyasına dokun.
           files: Yazlik-Piksel-Ev.apk
 
-  # yalnızca deneme dalında: APK'yı sanal telefona kurar, bildirimi bekler, sonucu günlüğe yazar
+  # yalnızca deneme dalında: v1.13'ten geçişte kasabanın kaldığını ve oyun içi güncellemenin çalıştığını sanal telefonda sınar
   dene:
     needs: build
     if: github.ref == 'refs/heads/deneme'
@@ -401,47 +659,51 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Yazlik-Piksel-Ev-apk
-      - name: APK içeriği
+          name: sinama-apk
+      - name: Hazırlık
         run: |
-          mkdir ic && cd ic && unzip -q ../Yazlik-Piksel-Ev.apk
-          cmp assets/index.html ../index.html && echo "SONUC oyun dosyasi birebir ayni"
+          curl -fsSL -o v13.apk https://github.com/EfeKaracesme/yazlik-ev-app/releases/download/v1.13/Yazlik-Piksel-Ev.apk
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
-          $BT/aapt dump badging ../Yazlik-Piksel-Ev.apk | grep -E "^package|application-label:|uses-permission" | sed 's/^/SONUC /'
-          $BT/apksigner verify --verbose ../Yazlik-Piksel-Ev.apk | head -4 | sed 's/^/SONUC imza /'
-      - name: Sanal telefonu hızlandır
-        run: |
+          for f in v13 asil eski; do echo "SONUC $f imza $($BT/apksigner verify --print-certs $f.apk | grep -m1 -oE 'SHA-256 digest: .*') $($BT/aapt dump badging $f.apk | grep -oE "versionCode='[0-9]+'" | head -1)"; done
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           cat > dene.sh <<'EOS'
-          P=com.yazlik.ev.deneme
+          P=com.yazlik.ev
           foto() { adb exec-out screencap -p > $1.png; convert $1.png -resize 300x -quality 60 $1.jpg; echo "FOTO $1 $(base64 -w0 $1.jpg)"; }
-          adb install -r Yazlik-Piksel-Ev.apk
-          adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+          ver() { adb shell dumpsys package $P | grep -m1 -oE 'versionCode=[0-9]+'; }
+          ac() { adb shell am start -W -n $P/.MainActivity >/dev/null; sleep ${1:-12}; }
+          bas() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml > u.xml; K=$(python3 bul.py "$1"); echo "SONUC dugme [$1]: $K"; [ -n "$K" ] && adb shell input tap $K; }
+          cat > bul.py <<'EOP'
+          import re,sys
+          s=open('u.xml',encoding='utf-8').read()
+          for m in re.finditer(r'<node [^>]*>',s):
+              n=m[0];t=re.search(r' text="([^"]*)"',n);b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n)
+              if t and b and re.fullmatch(sys.argv[1],t[1].strip(),re.I):
+                  print((int(b[1])+int(b[3]))//2,(int(b[2])+int(b[4]))//2);break
+          EOP
           adb shell settings put secure immersive_mode_confirmations confirmed
-          adb logcat -c
-          adb shell am start -W -n $P/com.yazlik.ev.MainActivity
-          sleep 15; foto acilis
-          echo "SONUC alarm: $(adb shell dumpsys alarm | grep -c 'com.yazlik.ev.MEKTUP')"
-          adb shell dumpsys alarm | grep -B2 -A6 'com.yazlik.ev.MEKTUP' | head -14
           W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); X=${W%x*}; Y=${W#*x}
-          adb shell input tap $((X/2)) $((Y*87/100)); sleep 7; foto oyun
-          adb shell input tap $((X*30/100)) $((Y*52/100)); sleep 3; foto yerlestir
-          adb shell input keyevent 4; sleep 3; foto geri
-          adb shell input keyevent 4; sleep 3; foto ana
-          echo "SONUC geri tusu sonrasi one cikan: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity')"
-          for i in $(seq 1 26); do sleep 10; if adb shell dumpsys notification --noredact | grep -q "Kasabana bir mektup geldi"; then echo "SONUC bildirim geldi ($((i*10)) sn bekledik)"; break; fi; done
-          adb shell dumpsys notification --noredact | grep -E "Kasabana|Açmak" | head -4
-          adb shell cmd statusbar expand-notifications; sleep 4; foto bildirim
-          adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml > u.xml
-          K=$(python3 -c "import re;s=open('u.xml',encoding='utf-8').read();m=re.search(r'text=\"Kasabana[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',s);print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else print('')")
-          echo "SONUC bildirimin yeri: $K"; [ -n "$K" ] && adb shell input tap $K; sleep 8; foto mektup
-          adb shell input tap $((X/2)) $((Y*41/100)); sleep 5; foto zarf
-          adb shell input tap $((X/2)) $((Y/2)); sleep 9; foto acik
-          echo "SONUC bildirime dokununca: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity')"
+          echo "=== 1: v1.13 ustune yeni surum"
+          adb install v13.apk; ac 15
+          for a in 20 30 40; do adb shell input tap $((X*a/100)) $((Y*30/100)); sleep 1; done
+          sleep 2; foto v13_kasaba; adb shell input keyevent 3; sleep 2
+          echo "SONUC once $(ver)"; adb install -r asil.apk; echo "SONUC sonra $(ver)"
+          adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+          adb logcat -c; ac 15; foto yeni_acilis
+          adb shell input tap $((X/2)) $((Y*87/100)); sleep 6; foto yeni_kasaba
+          echo "SONUC alarm $(adb shell dumpsys alarm | grep -A3 'com.yazlik.ev.MEKTUP' | grep -m1 -oE 'origWhen=[0-9: .-]+')"
+          echo "SONUC gunluk denetim isi: $(adb shell dumpsys jobscheduler | grep -c 'com.yazlik.ev/.GuncelleIsi')"
+          echo "=== 2: oyun ici guncelleme"
+          adb uninstall $P; adb install eski.apk; adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+          adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
+          echo "SONUC once $(ver)"; ac 18; foto gunc_soru
+          bas "Güncelle"; sleep 12; foto gunc_onay
+          bas "Update|Install"; sleep 20; foto gunc_sonra
+          echo "SONUC guncelleme sonrasi $(ver)"
+          adb shell cmd statusbar expand-notifications; sleep 3; foto gunc_bildirim
           echo "SONUC cokme: $(adb logcat -d | grep -cE 'FATAL EXCEPTION|ANR in com.yazlik')"
-          echo "SONUC sayfa hatasi: $(adb logcat -d | grep -E 'chromium|Console' | grep -ciE 'Uncaught|SyntaxError|TypeError|ReferenceError')"
-          adb logcat -d | grep -E 'chromium' | grep -iE 'uncaught|error' | head -5
+          adb logcat -d | grep -A12 'FATAL EXCEPTION' | head -30
+          echo "SONUC sayfa hatasi: $(adb logcat -d | grep chromium | grep -ciE 'Uncaught|SyntaxError|TypeError|ReferenceError')"
           EOS
           which convert || (sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick)
       - uses: reactivecircus/android-emulator-runner@v2

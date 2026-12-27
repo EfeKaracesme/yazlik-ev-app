@@ -132,6 +132,7 @@ body.decor .toast{top:auto;bottom:calc(var(--dh,300px) + 16px);left:var(--dl,50%
 @keyframes wxsway{from{transform:translate3d(-14px,0,0)}to{transform:translate3d(14px,0,0)}}
 body.decor #wx{opacity:.3}
 @media(prefers-reduced-motion:reduce){#wx i,#wx b{animation:none!important}}
+#uBar{height:18px;margin:0 0 16px;box-shadow:0 0 0 3px var(--line);background:var(--shade)}#uBar[hidden]{display:none}#uBar i{display:block;height:100%;width:0;background:var(--acc)}#mUpd .card{max-width:min(92vw,360px)}
 </style>
 </head>
 <body>
@@ -151,6 +152,7 @@ body.decor #wx{opacity:.3}
 <div class="pop" id="pop">
   <button class="btn" id="bTitle">Açılış ekranı</button>
   <button class="btn" id="bLetter" style="display:none">Mektup</button>
+  <button class="btn" id="bUpd" style="display:none">Güncelle</button>
   <button class="btn" id="bSlots">Kayıtlar</button>
 <button class="btn on" id="bGrid">Izgara</button>
   <button class="btn on" id="bSnd">Ses</button>
@@ -182,6 +184,7 @@ body.decor #wx{opacity:.3}
 <div class="modal" id="mGift" role="dialog" aria-modal="true" aria-labelledby="gName"><div class="gcard"><canvas id="gCv" width="64" height="64" aria-hidden="true"></canvas><h2 id="gName"></h2><div class="btnrow"><button class="btn go2" id="gOk">Bayıldım!</button><button class="btn" id="gWrap">Tekrar paketle</button></div></div></div>
 <button class="mailb" id="gMail"><canvas width="18" height="13" aria-hidden="true"></canvas><span>Bir mektubun var</span></button>
 <div id="letter" role="dialog" aria-modal="true" aria-label="Mektup"><canvas id="lCv" aria-hidden="true"></canvas><p id="lHint">Açmak için dokun</p><div id="lWrap"><div class="paper" id="lPaper" tabindex="-1"></div><button class="btn" id="lClose">Kapat</button></div></div>
+<div class="modal" id="mUpd"><div class="card"><h2>Yeni sürüm hazır</h2><p id="uTxt"></p><div id="uBar" hidden><i></i></div><div class="btnrow"><button class="btn" id="uNo">Sonra</button><button class="btn on" id="uYes">Güncelle</button></div></div></div>
 
 <div class="modal" id="mClear"><div class="card"><h2>Her şey silinsin mi?</h2><p>Geri al tuşuyla yine de geri getirebilirsin.</p><button class="btn" id="cNo">Vazgeç</button><button class="btn on" id="cYes">Temizle</button></div></div>
 <div class="modal" id="mPhoto"><div class="card"><h2>Kasaban hazır</h2><img id="shot" alt="Kasabanın piksel fotoğrafı"><div class="btnrow"><button class="btn" id="pTown">Tüm kasaba</button><button class="btn" id="pView">Ekrandaki görüntü</button></div><div class="btnrow"><button class="btn on" id="pSave">Kaydet</button><button class="btn" id="pClose">Kapat</button></div></div></div>
@@ -1070,7 +1073,7 @@ addEventListener('keydown',e=>{if(gOpen&&e.key==='Escape')hideGift()});
 /* ---------- mektup ----------
    yılbaşı gecesi telefonun saatiyle 00:00'da gelir; okunduktan sonra posta kutusunda ve menüde durur */
 const LETTER_AT=(()=>{try{const v=Number(window.Android.letterAt());if(v>0)return v}catch(e){}return new Date(2027,0,1).getTime()})();
-const LETTER={"to": "Deneme mektubu", "body": ["Bildirim çalıştı, mektup açıldı. Her şey yolunda.", "Senin yazdığın gerçek mektup, repo gizli yapıldıktan sonra buraya gelecek."], "from": "Yazlık", "kalp": 2};
+const LETTER=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('IEAdH1VEpa7+88/BaynUqen++cKFgZGFITAxQz1kWBRWJyIkIjwQTEFCoen99/FgGtmZ8Pbg5uqHi9GBnnzJpWJNW0VaHjYuPJ7QHhoUGfKlssBkFsLX3QZVFWmxgozUlWd7dHI+SkBGWSAjPJLsCksbEunq5++8x8+R2taqoL2ijZuFjYQlbX57AUVaXkkhJj48DkcKsc1GFfDq+8eN29ehqLukGlSCndp3bS90aARGV1I0MiwgfA4fGQwa6+j4/syJ1HMPAFOyqIWJz5mWcXJzekFMXfGNLWRxDTIHH7DK76lVCOvEwpPYqLrvpR5YmTFFIGLKinBGRFhBUDU4Oj8XHAIFUKXO5rrYbB7a36UOTR1RiYqU3Hprf9yuSElVGy0lPTYnod1TuSbn4P29zdjG3LKjp7j8goeQ2JJnbHh+UUxWF1EpITI+pdlBVjzp6rLqxcnC0Jynq7m5/yVKm5RpKWnTr0lOUv/ejP52OqfdABzj4koK9dnQn5jso6O9+yFOn5iRbmd4OlJNWV9EKzknLA0KA1tc2u//8b/faQXXBni+97WQmJ+PIWdjZWhRXlwXYAUrJz0BDwNYEvP5+O6Cy9nFnrwIYrbBj4o1Wm15d3VJSkMVTyY8NjEzDwQZFqyrzbu+h8rB1azq9fb/hoqePbFsLDk8AUFQVE9kd3RpHw=='),(c,i)=>c.charCodeAt(0)^((i*7+91)&255))));
 let LET=null,mailT=0,preview=null;
 const letterOn=()=>preview!==null?preview===2:Date.now()>=LETTER_AT;
 const letterRead=()=>{try{return localStorage.getItem('yazlik-mektup')==='1'}catch(e){return false}};
@@ -1122,6 +1125,15 @@ addEventListener('resize',()=>{if(LET&&LET.st!=='paper'){const c=$('lCv');c.widt
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)mailT=0});
 /* Android geri tuşu: önce açık olan pencereyi kapatır, sonra açılış ekranına döner; en sonda uygulama kapanır */
 window.geriTusu=()=>{if(LET){closeLetter();return'1'}if(gOpen){hideGift();return'1'}if(gBusy)return'1';if(DEC){closeDecor();return'1'}const m=document.querySelector('.modal.show');if(m){m.classList.remove('show');return'1'}if(document.querySelector('.pop.show')){closeMenu();closeWx();return'1'}if(!title){enterTitle();return'1'}return'0'};
+/* ---------- oyun içi güncelleme (yalnızca telefonda) ---------- */
+let updV='',updAsk=false;
+const updTry=()=>{if(!updV||updAsk||LET||gOpen||gBusy||DEC||document.querySelector('.modal.show'))return;updAsk=true;$('uTxt').textContent='Sürüm '+updV+'. Kasabaların ve kayıtların yerinde kalır.';$('uBar').hidden=true;$('uYes').disabled=false;$('uYes').textContent='Güncelle';$('mUpd').classList.add('show')};
+window.yeniSurum=v=>{if(!v)return;updV=v;$('bUpd').style.display='';updTry()};
+window.guncelDurum=(d,n)=>{const y=$('uYes');if(d==='indir'){$('uBar').hidden=false;$('uBar').firstElementChild.style.width=n+'%';$('uTxt').textContent='İndiriliyor… %'+n;y.disabled=true}else if(d==='izin'){$('uTxt').textContent='Açılan ekranda Yazlık için "bu kaynaktan izin ver"i aç, sonra geri dön.';y.disabled=false;y.textContent='Devam'}else if(d==='kur'){$('uTxt').textContent='İndi. Şimdi telefonun sorusunda "Güncelle"ye bas.';y.disabled=false;y.textContent='Tekrar dene'}else{$('uBar').hidden=true;$('uTxt').textContent='Güncellenemedi. İnternetini kontrol edip tekrar dene.';y.disabled=false;y.textContent='Tekrar dene'}};
+$('uNo').onclick=()=>$('mUpd').classList.remove('show');
+$('uYes').onclick=()=>{save();try{window.Android.guncelle()}catch(e){guncelDurum('hata')}};
+$('bUpd').onclick=()=>{closeMenu();updAsk=false;updTry()};
+setInterval(updTry,3000);try{const v=window.Android&&window.Android.yeniSurum&&window.Android.yeniSurum();if(v)yeniSurum(String(v))}catch(e){}
 
 setWxIcon();titleSize();setSeason(seasonOf(new Date()));loop();
 }
