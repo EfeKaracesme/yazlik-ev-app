@@ -13,8 +13,9 @@
    PICTURE: tam ekran 8-bit dünya: katmanlı dağlar, yel değirmeni, akan nehir, kuşlar, sallanan ağaçlar
    COLOUR and TYPE: gök mavisi, krem panel, koyu kahve piksel çizgi, mercan vurgu; Pixelify Sans
    LAYOUT: tuval tüm ekran; üstte logo + simgeler, altta araç / kategori / parça şeridi */
-:root{color-scheme:light dark;--panel:light-dark(#fff3d6,#262840);--ink:light-dark(#3a2618,#f6e9d2);--line:light-dark(#3a2618,#0b0b16);--shade:light-dark(#e6cf9e,#1a1b2e);--chip:light-dark(#f6dfae,#34375a);--sel:light-dark(#ffd36b,#d99a2b);--acc:#e8664a}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:light dark;--acc:#e8664a;--panel:#fff3d6;--ink:#3a2618;--line:#3a2618;--shade:#e6cf9e;--chip:#f6dfae;--sel:#ffd36b}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--panel:#262840;--ink:#f6e9d2;--line:#0b0b16;--shade:#1a1b2e;--chip:#34375a;--sel:#d99a2b}}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark;--panel:#262840;--ink:#f6e9d2;--line:#0b0b16;--shade:#1a1b2e;--chip:#34375a;--sel:#d99a2b}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0;overflow:hidden;background:#7fc4ef;color:var(--ink);font:16px/1.4 'Pixelify Sans',ui-monospace,monospace;user-select:none;-webkit-user-select:none}
 #cv{position:fixed;inset:0;width:100vw;height:100%;display:block;touch-action:none;image-rendering:pixelated}
@@ -111,7 +112,7 @@ body.decor .toast{top:auto;bottom:calc(var(--dh,300px) + 16px);left:var(--dl,50%
 .mailb.on{display:flex}.mailb canvas{width:36px;height:26px;image-rendering:pixelated}.mailb:focus-visible{outline:3px solid var(--acc);outline-offset:8px}
 .mailb.new{animation:mwig 2.4s steps(24) infinite}@keyframes mwig{0%,60%,100%{transform:none}66%{transform:translateY(-6px) rotate(-3deg)}72%{transform:rotate(3deg)}78%{transform:translateY(-4px) rotate(-2deg)}84%{transform:rotate(2deg)}}
 .mailb:not(.new){font-size:16px;min-height:46px;box-shadow:0 0 0 3px #2a1a10,inset -3px -3px 0 #ead4ab}
-#gMail{position:fixed;left:50%;translate:-50% 0;top:calc(env(safe-area-inset-top) + 72px);margin:0;z-index:3;white-space:nowrap}body.title #gMail,body.decor #gMail{display:none}
+#gMail{position:fixed;left:50%;margin-left:-123px!important;width:246px;justify-content:center;top:calc(env(safe-area-inset-top) + 72px);margin:0;z-index:3;white-space:nowrap}body.title #gMail,body.decor #gMail{display:none}
 #letter{position:fixed;inset:0;z-index:7;display:none;background:rgba(16,12,36,.91);touch-action:manipulation}#letter.show{display:block;animation:lfade .4s steps(6)}@keyframes lfade{from{opacity:0}}
 #lCv{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
 #lHint{position:absolute;left:0;right:0;top:66%;margin:0;text-align:center;font-size:20px;color:#fff8e8;opacity:0}#lHint.on{opacity:1;animation:lblink 1.4s steps(5) infinite alternate}@keyframes lblink{to{opacity:.45}}
