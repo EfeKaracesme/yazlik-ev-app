@@ -388,3 +388,64 @@ jobs:
           name: Yazlık Piksel Ev v1.${{ github.run_number }}
           body: Telefona indirip kurmak için aşağıdaki Yazlik-Piksel-Ev.apk dosyasına dokun.
           files: Yazlik-Piksel-Ev.apk
+
+  # yalnızca deneme dalında: APK'yı sanal telefona kurar, bildirimi bekler, sonucu günlüğe yazar
+  dene:
+    needs: build
+    if: github.ref == 'refs/heads/deneme'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Yazlik-Piksel-Ev-apk
+      - name: APK içeriği
+        run: |
+          mkdir ic && cd ic && unzip -q ../Yazlik-Piksel-Ev.apk
+          cmp assets/index.html ../index.html && echo "SONUC oyun dosyasi birebir ayni"
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/aapt dump badging ../Yazlik-Piksel-Ev.apk | grep -E "^package|application-label:|uses-permission" | sed 's/^/SONUC /'
+          $BT/apksigner verify --verbose ../Yazlik-Piksel-Ev.apk | head -4 | sed 's/^/SONUC imza /'
+      - name: Sanal telefonu hızlandır
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          cat > dene.sh <<'EOS'
+          P=com.yazlik.ev.deneme
+          foto() { adb exec-out screencap -p > $1.png; convert $1.png -resize 300x -quality 60 $1.jpg; echo "FOTO $1 $(base64 -w0 $1.jpg)"; }
+          adb install -r Yazlik-Piksel-Ev.apk
+          adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+          adb logcat -c
+          adb shell am start -W -n $P/com.yazlik.ev.MainActivity
+          sleep 15; foto acilis
+          echo "SONUC alarm: $(adb shell dumpsys alarm | grep -c 'com.yazlik.ev.MEKTUP')"
+          adb shell dumpsys alarm | grep -B2 -A6 'com.yazlik.ev.MEKTUP' | head -14
+          W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); X=${W%x*}; Y=${W#*x}
+          adb shell input tap $((X/2)) $((Y*73/100)); sleep 5; foto oyun
+          adb shell input keyevent 4; sleep 3; foto geri
+          adb shell input keyevent 4; sleep 2
+          echo "SONUC geri tusu sonrasi one cikan: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity')"
+          for i in $(seq 1 26); do sleep 10; if adb shell dumpsys notification --noredact | grep -q "Kasabana bir mektup geldi"; then echo "SONUC bildirim geldi ($((i*10)) sn bekledik)"; break; fi; done
+          adb shell dumpsys notification --noredact | grep -E "Kasabana|Açmak" | head -4
+          adb shell cmd statusbar expand-notifications; sleep 4; foto bildirim
+          adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml > u.xml
+          K=$(python3 -c "import re;s=open('u.xml',encoding='utf-8').read();m=re.search(r'text=\"Kasabana[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',s);print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else print('')")
+          echo "SONUC bildirimin yeri: $K"; [ -n "$K" ] && adb shell input tap $K; sleep 8; foto mektup
+          echo "SONUC bildirime dokununca: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity')"
+          echo "SONUC cokme: $(adb logcat -d | grep -cE 'FATAL EXCEPTION|ANR in com.yazlik')"
+          echo "SONUC sayfa hatasi: $(adb logcat -d | grep -E 'chromium|Console' | grep -ciE 'Uncaught|SyntaxError|TypeError|ReferenceError')"
+          adb logcat -d | grep -E 'chromium' | grep -iE 'uncaught|error' | head -5
+          EOS
+          which convert || (sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick)
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash dene.sh
