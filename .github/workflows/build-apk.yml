@@ -2,7 +2,8 @@ name: APK oluştur
 
 on:
   push:
-    branches: [main]
+    # main: gerçek sürüm yayınlanır. deneme: ayrı kurulan deneme APK'sı, mektup 3 dakika sonra gelir, sürüm yayınlanmaz
+    branches: [main, deneme]
   workflow_dispatch:
 
 permissions:
@@ -11,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      DENEME: ${{ github.ref == 'refs/heads/deneme' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -44,6 +47,7 @@ jobs:
 
           cat > android/app/build.gradle <<'EOF'
           plugins { id 'com.android.application' }
+          def deneme = System.getenv('DENEME') == '1'
           android {
               namespace 'com.yazlik.ev'
               compileSdk 34
@@ -53,7 +57,12 @@ jobs:
                   targetSdk 34
                   versionCode ${{ github.run_number }}
                   versionName '1.${{ github.run_number }}'
+                  if (deneme) applicationIdSuffix '.deneme'
+                  manifestPlaceholders = [appLabel: deneme ? 'Yazlık Deneme' : 'Yazlık']
+                  buildConfigField 'boolean', 'DENEME', deneme.toString()
               }
+              buildFeatures { buildConfig true }
+              lint { checkReleaseBuilds false }
               signingConfigs {
                 release {
                   if (System.getenv("KS_FILE")) {
@@ -81,9 +90,13 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+              <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
               <application
-                  android:label="Yazlık"
+                  android:label="${appLabel}"
                   android:icon="@drawable/ic_launcher"
                   android:roundIcon="@drawable/ic_launcher"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
@@ -91,6 +104,7 @@ jobs:
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
+                      android:launchMode="singleTask"
                       android:screenOrientation="unspecified"
                       android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize">
                       <intent-filter>
@@ -98,11 +112,118 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+                  <receiver android:name=".Mektup" android:exported="false">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                          <action android:name="android.intent.action.TIME_SET" />
+                          <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                      </intent-filter>
+                  </receiver>
               </application>
           </manifest>
           EOF
 
           cp icon.png $A/res/drawable/ic_launcher.png
+
+          cat > $A/res/drawable/ic_mektup.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFFFF" android:pathData="M2,5h20v2.2l-10,6.3l-10,-6.3zM2,9.5l10,6.3l10,-6.3v9.5h-20z" />
+          </vector>
+          EOF
+
+          cat > $A/java/com/yazlik/ev/Mektup.java <<'EOF'
+          package com.yazlik.ev;
+
+          import android.app.AlarmManager;
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Build;
+          import java.util.Calendar;
+
+          /** Yılbaşı gecesi 00:00'da "mektup geldi" bildirimini gösterir. İnternet gerekmez. */
+          public class Mektup extends BroadcastReceiver {
+              static final String ALARM = "com.yazlik.ev.MEKTUP";
+              static final String KANAL = "mektup";
+
+              static SharedPreferences kayit(Context c) {
+                  return c.getSharedPreferences("mektup", Context.MODE_PRIVATE);
+              }
+
+              /** Mektubun geleceği an: telefonun kendi saatiyle 1 Ocak 2027 00:00. Denemede ilk açılıştan 3 dakika sonra. */
+              static long zaman(Context c) {
+                  if (BuildConfig.DENEME) {
+                      long z = kayit(c).getLong("zaman", 0);
+                      if (z == 0) {
+                          z = System.currentTimeMillis() + 3 * 60 * 1000L;
+                          kayit(c).edit().putLong("zaman", z).apply();
+                      }
+                      return z;
+                  }
+                  Calendar k = Calendar.getInstance();
+                  k.clear();
+                  k.set(2027, Calendar.JANUARY, 1, 0, 0, 0);
+                  return k.getTimeInMillis();
+              }
+
+              static PendingIntent alarmNiyeti(Context c) {
+                  Intent i = new Intent(c, Mektup.class).setAction(ALARM);
+                  return PendingIntent.getBroadcast(c, 1, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+
+              /** Alarmı kurar. Oyun her açıldığında ve telefon yeniden başlayınca çağrılır; aynı alarm yenilenir, çoğalmaz. */
+              static void kur(Context c) {
+                  if (kayit(c).getBoolean("bildirildi", false)) return;
+                  long z = zaman(c);
+                  if (System.currentTimeMillis() >= z) return;
+                  AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+                  if (am == null) return;
+                  PendingIntent p = alarmNiyeti(c);
+                  try {
+                      if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms())
+                          am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, z, p);
+                      else
+                          am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, z, p);
+                  } catch (SecurityException e) {
+                      am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, z, p);
+                  }
+              }
+
+              @Override
+              public void onReceive(Context c, Intent niyet) {
+                  long simdi = System.currentTimeMillis(), z = zaman(c);
+                  if (simdi < z) { kur(c); return; }
+                  boolean gec = simdi - z > 7L * 24 * 60 * 60 * 1000;
+                  if (!gec && !kayit(c).getBoolean("bildirildi", false)) goster(c);
+              }
+
+              static void goster(Context c) {
+                  NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (nm == null) return;
+                  Intent ac = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                  PendingIntent p = PendingIntent.getActivity(c, 2, ac, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                  Notification.Builder b;
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(new NotificationChannel(KANAL, "Mektuplar", NotificationManager.IMPORTANCE_HIGH));
+                      b = new Notification.Builder(c, KANAL);
+                  } else {
+                      b = new Notification.Builder(c).setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL);
+                  }
+                  b.setSmallIcon(R.drawable.ic_mektup).setColor(0xFFE8475A)
+                      .setContentTitle("Kasabana bir mektup geldi 💌")
+                      .setContentText("Açmak için dokun")
+                      .setContentIntent(p).setAutoCancel(true).setShowWhen(true);
+                  nm.notify(1, b.build());
+                  kayit(c).edit().putBoolean("bildirildi", true).apply();
+              }
+          }
+          EOF
 
           cat > $A/java/com/yazlik/ev/MainActivity.java <<'EOF'
           package com.yazlik.ev;
@@ -145,6 +266,9 @@ jobs:
                   web.addJavascriptInterface(new Bridge(), "Android");
                   setContentView(web);
                   hideBars();
+                  Mektup.kur(this);
+                  if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                      requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
                   if (state == null) web.loadUrl("file:///android_asset/index.html");
                   else web.restoreState(state);
               }
@@ -171,6 +295,13 @@ jobs:
                   web.saveState(out);
               }
 
+              /* geri tuşu önce açık pencereyi kapatır, en sonda oyundan çıkar */
+              @Override
+              @SuppressWarnings("deprecation")
+              public void onBackPressed() {
+                  web.evaluateJavascript("window.geriTusu?geriTusu():'0'", r -> { if (r == null || !r.contains("1")) moveTaskToBack(true); });
+              }
+
               @Override
               protected void onPause() { super.onPause(); web.onPause(); }
 
@@ -178,6 +309,10 @@ jobs:
               protected void onResume() { super.onResume(); web.onResume(); }
 
               public class Bridge {
+                @JavascriptInterface
+                public String letterAt() {
+                  return String.valueOf(Mektup.zaman(MainActivity.this));
+                }
                 @JavascriptInterface
                 public void shareText(String text) {
                   runOnUiThread(() -> {
@@ -246,6 +381,7 @@ jobs:
           path: Yazlik-Piksel-Ev.apk
 
       - name: Sürüm yayınla
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ github.run_number }}
