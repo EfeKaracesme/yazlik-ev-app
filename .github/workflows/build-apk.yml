@@ -55,8 +55,8 @@ jobs:
                   applicationId 'com.yazlik.ev'
                   minSdk 24
                   targetSdk 34
-                  versionCode((System.getenv('SURUM') ?: '${{ github.run_number }}') as int)
-                  versionName '1.' + (System.getenv('SURUM') ?: '${{ github.run_number }}')
+                  versionCode((System.getenv('SURUM') ?: System.getenv('GITHUB_RUN_NUMBER')) as int)
+                  versionName '1.' + (System.getenv('SURUM') ?: System.getenv('GITHUB_RUN_NUMBER'))
                   if (deneme) applicationIdSuffix '.deneme'
                   manifestPlaceholders = [appLabel: deneme ? 'Yazlık Deneme' : 'Yazlık']
                   buildConfigField 'boolean', 'DENEME', deneme.toString()
