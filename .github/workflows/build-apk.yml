@@ -90,6 +90,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -239,12 +240,15 @@ jobs:
 
               static void planla(Context c) {
                   if (BuildConfig.DENEME) return;
-                  JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-                  if (js == null) return;
-                  for (JobInfo i : js.getAllPendingJobs()) if (i.getId() == 7) return;
-                  js.schedule(new JobInfo.Builder(7, new ComponentName(c, GuncelleIsi.class))
-                      .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                      .setPeriodic(6 * 60 * 60 * 1000L).setPersisted(true).build());
+                  /* güncelleme denetimi kurulamasa bile oyun açılmalı */
+                  try {
+                      JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                      if (js == null) return;
+                      for (JobInfo i : js.getAllPendingJobs()) if (i.getId() == 7) return;
+                      js.schedule(new JobInfo.Builder(7, new ComponentName(c, GuncelleIsi.class))
+                          .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                          .setPeriodic(6 * 60 * 60 * 1000L).setPersisted(true).build());
+                  } catch (RuntimeException e) { }
               }
 
               /** Her sürüm için yalnızca bir kez haber verir. */
@@ -684,7 +688,7 @@ jobs:
           adb shell settings put secure immersive_mode_confirmations confirmed
           W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); X=${W%x*}; Y=${W#*x}
           echo "=== 1: v1.13 ustune yeni surum"
-          adb install v13.apk; ac 15
+          adb install v13.apk; ac 40
           for a in 20 30 40; do adb shell input tap $((X*a/100)) $((Y*30/100)); sleep 1; done
           sleep 2; foto v13_kasaba; adb shell input keyevent 3; sleep 2
           echo "SONUC once $(ver)"; adb install -r asil.apk; echo "SONUC sonra $(ver)"
@@ -696,8 +700,9 @@ jobs:
           echo "=== 2: oyun ici guncelleme"
           adb uninstall $P; adb install eski.apk; adb shell pm grant $P android.permission.POST_NOTIFICATIONS
           adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
+          ac 18; adb shell input keyevent 3; sleep 2
           echo "SONUC once $(ver)"; ac 18; foto gunc_soru
-          bas "Güncelle"; sleep 12; foto gunc_onay
+          bas "Güncelle" || true; [ -z "$K" ] && { K="$((X*66/100)) $((Y*56/100))"; echo "SONUC yedek konum $K"; adb shell input tap $K; }; sleep 14; foto gunc_onay
           bas "Update|Install"; sleep 20; foto gunc_sonra
           echo "SONUC guncelleme sonrasi $(ver)"
           adb shell cmd statusbar expand-notifications; sleep 3; foto gunc_bildirim
