@@ -689,15 +689,19 @@ jobs:
           W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); X=${W%x*}; Y=${W#*x}
           echo "=== v1.13 ustune yeni surum"
           adb shell input keyevent 224; adb shell wm dismiss-keyguard; adb shell svc power stayon true
-          adb install v13.apk; adb logcat -c; ac 25; foto v13_ilk
+          adb install v13.apk; adb logcat -c; ac 25
           echo "SONUC onde: $(adb shell dumpsys activity activities | grep -m1 topResumedActivity)"
-          adb logcat -d | grep -E "chromium|AndroidRuntime" | head -8
-          adb shell am force-stop $P; ac 15; foto v13_ikinci
           for a in 20 30 40; do adb shell input tap $((X*a/100)) $((Y*30/100)); sleep 2; done
-          sleep 3; foto v13_kasaba; adb shell input keyevent 3; sleep 4; adb shell am force-stop $P; ac 15; foto v13_yeniden; adb shell input keyevent 3; sleep 2
+          sleep 3; foto v13_kasaba; adb shell input keyevent 3; sleep 4
           echo "SONUC once $(ver)"; adb install -r asil.apk; echo "SONUC sonra $(ver)"
           adb shell pm grant $P android.permission.POST_NOTIFICATIONS
-          ac 18; foto yeni_acilis
+          adb logcat -c
+          for k in 1 2 3; do
+            adb shell am start -W -n $P/.MainActivity | tr '\n' ' ' | sed 's/^/SONUC baslat /'; echo; sleep 15; foto yeni_acilis$k
+            T=$(adb shell dumpsys activity activities | grep -m1 topResumedActivity); echo "SONUC deneme $k onde: $T"
+            echo "$T" | grep -q "$P" && break
+            adb logcat -d | grep -E "$P|ActivityManager|ActivityTaskManager|WebView|DEBUG" | tail -40 | cut -c1-230
+          done
           adb shell input tap $((X/2)) $((Y*87/100)); sleep 8; foto yeni_kasaba
           echo "SONUC cokme: $(adb logcat -d | grep -cE 'FATAL EXCEPTION|ANR in com.yazlik')"
           adb logcat -d | grep -A12 'FATAL EXCEPTION' | head -30
